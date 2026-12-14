@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const ScanLog = require('../models/ScanLog.model');
 const { analyzeUrlRules, analyzeTextRules } = require('./ruleEngine.service');
 const { scanUrlThreatIntel } = require('./threatIntel.service');
@@ -7,12 +8,18 @@ const { buildExplanation } = require('./explanation.service');
 const { extractTextFromFile } = require('./fileTextExtraction.service');
 
 async function saveScanLog(payload) {
+  if (mongoose.connection.readyState !== 1) {
+    return null;
+  }
+
   // Keeps API functional even when DB is unavailable.
   try {
-    await ScanLog.create(payload);
+    const doc = await ScanLog.create(payload);
+    return doc?._id ? String(doc._id) : null;
   } catch (error) {
     // Non-blocking persistence failure.
     console.warn('[SCAN_LOG] Failed to save scan result:', error.message);
+    return null;
   }
 }
 
@@ -145,7 +152,7 @@ function buildUrlContextForAi(url, ruleResult) {
   return parts.join('\n');
 }
 
-async function scanUrl(url) {
+async function scanUrl(url, { userId = null } = {}) {
   const ruleResult = analyzeUrlRules(url);
   const threatIntelResults = await scanUrlThreatIntel(url);
 
@@ -166,10 +173,12 @@ async function scanUrl(url) {
     aiResult
   });
 
-  await saveScanLog({
+  const scanId = await saveScanLog({
+    userId,
     type: 'url',
     input: url,
     ...response,
+    result: response,
     telemetry: {
       host: ruleResult.parsedHost,
       severity: scoreResult.status,
@@ -179,10 +188,10 @@ async function scanUrl(url) {
     }
   });
 
-  return response;
+  return { ...response, scanId, type: 'url' };
 }
 
-async function scanText(text) {
+async function scanText(text, { userId = null } = {}) {
   const ruleResult = analyzeTextRules(text);
 
   const aiResult = await getAiResult(text);
@@ -200,10 +209,12 @@ async function scanText(text) {
     aiResult
   });
 
-  await saveScanLog({
+  const scanId = await saveScanLog({
+    userId,
     type: 'text',
     input: text,
     ...response,
+    result: response,
     telemetry: {
       severity: scoreResult.status,
       summary: response.summary,
@@ -212,10 +223,169 @@ async function scanText(text) {
     }
   });
 
-  return response;
+  return { ...response, scanId, type: 'text' };
 }
 
-async function scanFile(file) {
+const FREE_EMAIL_PROVIDERS = new Set([
+  'gmail.com',
+  'yahoo.com',
+  'outlook.com',
+  'hotmail.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+  'icloud.com',
+  'mail.com',
+  'yandex.com'
+]);
+
+const BRAND_SENSITIVE_TERMS = [
+  'paypal', 'bank', 'amazon', 'apple', 'microsoft', 'google', 'netflix',
+  'irs', 'fedex', 'dhl', 'sbi', 'hdfc', 'icici', 'coinbase', 'binance',
+  'support', 'security', 'billing', 'admin', 'verify', 'hr', 'recruiter'
+];
+
+function extractUrlsFromText(text) {
+  const matches = String(text || '').match(/https?:\/\/[^\s"'<>()]+/gi) || [];
+  return [...new Set(matches)].slice(0, 3);
+}
+
+function analyzeEmailMetadata({ sender = '', subject = '', body = '' }) {
+  const findings = [];
+  const cleanSender = String(sender || '').trim();
+  const cleanSubject = String(subject || '').trim();
+  const lowerSender = cleanSender.toLowerCase();
+  const lowerSubject = cleanSubject.toLowerCase();
+
+  // Check display-name spoofing vs email address domain
+  const emailMatch = lowerSender.match(/([a-z0-9._%+-]+)@([a-z0-9.-]+\.[a-z]{2,})/);
+  const senderDomain = emailMatch ? emailMatch[2] : '';
+
+  if (cleanSender && !emailMatch) {
+    findings.push({
+      category: 'technical',
+      points: 12,
+      reason: 'Sender address does not follow a valid email format'
+    });
+  }
+
+  if (senderDomain && FREE_EMAIL_PROVIDERS.has(senderDomain)) {
+    const matchedBrand = BRAND_SENSITIVE_TERMS.find(
+      (term) => lowerSender.includes(term) || lowerSubject.includes(term)
+    );
+    if (matchedBrand) {
+      findings.push({
+        category: 'behavioral',
+        points: 24,
+        reason: `Free email provider (${senderDomain}) used while referencing brand/authority "${matchedBrand}"`
+      });
+    }
+  }
+
+  // Check for reply-to mismatch or authentication header failures in pasted raw emails
+  const combined = `${cleanSender}\n${cleanSubject}\n${body}`;
+  if (/spf=(fail|softfail|none)|dkim=(fail|none)|dmarc=(fail|none)/i.test(combined)) {
+    findings.push({
+      category: 'technical',
+      points: 26,
+      reason: 'Email authentication headers indicate SPF/DKIM/DMARC failure'
+    });
+  }
+
+  const replyToMatch = combined.match(/reply-to:\s*[^\n]*@([a-z0-9.-]+\.[a-z]{2,})/i);
+  if (replyToMatch && senderDomain && replyToMatch[1].toLowerCase() !== senderDomain) {
+    findings.push({
+      category: 'technical',
+      points: 20,
+      reason: `Reply-To domain (${replyToMatch[1]}) mismatches sender domain (${senderDomain})`
+    });
+  }
+
+  if (/re:\s*urgent|fwd:\s*action|invoice\s+overdue|account\s+suspended|verify\s+your\s+mailbox/i.test(cleanSubject)) {
+    findings.push({
+      category: 'behavioral',
+      points: 16,
+      reason: 'Email subject uses high-pressure urgency or pretexting lure'
+    });
+  }
+
+  return { findings, senderDomain };
+}
+
+async function scanEmail({ sender = '', subject = '', body = '' }, { userId = null } = {}) {
+  const cleanSender = String(sender || '').trim();
+  const cleanSubject = String(subject || '').trim();
+  const cleanBody = String(body || '').trim();
+
+  const fullCorpus = [
+    cleanSender ? `From: ${cleanSender}` : '',
+    cleanSubject ? `Subject: ${cleanSubject}` : '',
+    cleanBody
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const textRules = analyzeTextRules(fullCorpus);
+  const emailMeta = analyzeEmailMetadata({ sender: cleanSender, subject: cleanSubject, body: cleanBody });
+
+  const extractedUrls = extractUrlsFromText(fullCorpus);
+  let urlRuleFindings = [];
+  let threatIntelResults = [];
+
+  if (extractedUrls.length > 0) {
+    const primaryUrl = extractedUrls[0];
+    const urlRuleResult = analyzeUrlRules(primaryUrl);
+    urlRuleFindings = urlRuleResult.findings || [];
+    threatIntelResults = await scanUrlThreatIntel(primaryUrl);
+  }
+
+  const combinedFindings = [...emailMeta.findings, ...textRules.findings, ...urlRuleFindings];
+  const aiResult = await getAiResult(
+    `Analyze this email for phishing, spoofing, business email compromise, or social engineering.\n${fullCorpus}`
+  );
+
+  const scoreResult = calculateRiskScore({
+    ruleFindings: combinedFindings,
+    threatIntelResults,
+    aiResult
+  });
+
+  const response = buildScanResponse({
+    scoreResult,
+    ruleFindings: combinedFindings,
+    threatIntelResults,
+    aiResult
+  });
+
+  const displayInput = cleanSubject
+    ? `[Email] ${cleanSubject}${cleanSender ? ` (${cleanSender})` : ''}`
+    : cleanBody.slice(0, 140);
+
+  const scanId = await saveScanLog({
+    userId,
+    type: 'email',
+    input: displayInput,
+    ...response,
+    result: response,
+    telemetry: {
+      senderDomain: emailMeta.senderDomain || null,
+      extractedUrls,
+      severity: scoreResult.status,
+      summary: response.summary,
+      categories: response.categories,
+      ...scoreResult.breakdown
+    }
+  });
+
+  return {
+    ...response,
+    scanId,
+    type: 'email',
+    extractedUrls
+  };
+}
+
+async function scanFile(file, { userId = null } = {}) {
   const extractedText = await extractTextFromFile(file);
 
   if (!extractedText) {
@@ -254,10 +424,12 @@ async function scanFile(file) {
     aiResult
   });
 
-  await saveScanLog({
+  const scanId = await saveScanLog({
+    userId,
     type: 'file',
     input: file.originalname || 'uploaded-file',
     ...response,
+    result: response,
     telemetry: {
       fileName: file.originalname,
       mimeType: file.mimetype,
@@ -271,6 +443,8 @@ async function scanFile(file) {
 
   return {
     ...response,
+    scanId,
+    type: 'file',
     sourceFile: {
       name: file.originalname,
       mimeType: file.mimetype,
@@ -283,5 +457,6 @@ async function scanFile(file) {
 module.exports = {
   scanUrl,
   scanText,
+  scanEmail,
   scanFile
 };

@@ -2,9 +2,15 @@ const mongoose = require('mongoose');
 
 const ScanLogSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true
+    },
     type: {
       type: String,
-      enum: ['url', 'text', 'file'],
+      enum: ['url', 'text', 'file', 'email'],
       required: true
     },
     input: {
@@ -26,6 +32,15 @@ const ScanLogSchema = new mongoose.Schema(
       type: [String],
       default: []
     },
+    isBookmarked: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    result: {
+      type: Object,
+      default: null
+    },
     telemetry: {
       type: Object,
       default: {}
@@ -35,5 +50,7 @@ const ScanLogSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+ScanLogSchema.index({ userId: 1, createdAt: -1 });
 
 module.exports = mongoose.model('ScanLog', ScanLogSchema);

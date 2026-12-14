@@ -1,4 +1,5 @@
 const axios = require('axios');
+const mongoose = require('mongoose');
 const env = require('../config/env');
 
 function trimTrailingSlashes(url) {
@@ -12,6 +13,7 @@ async function checkOllama() {
 
   if (!enabled) {
     return {
+      provider: 'ollama',
       enabled: false,
       reachable: false,
       model,
@@ -21,6 +23,7 @@ async function checkOllama() {
 
   if (!baseUrl) {
     return {
+      provider: 'ollama',
       enabled: true,
       reachable: false,
       model,
@@ -41,6 +44,7 @@ async function checkOllama() {
     const modelAvailable = model ? names.includes(model) : false;
 
     return {
+      provider: 'ollama',
       enabled: true,
       reachable: true,
       model,
@@ -49,6 +53,7 @@ async function checkOllama() {
     };
   } catch (error) {
     return {
+      provider: 'ollama',
       enabled: true,
       reachable: false,
       model,
@@ -58,15 +63,31 @@ async function checkOllama() {
   }
 }
 
+async function checkAiProvider() {
+  if (env.geminiApiKey) {
+    return {
+      provider: 'gemini',
+      enabled: true,
+      reachable: true,
+      model: 'gemini-2.5-flash',
+      modelAvailable: true
+    };
+  }
+
+  return checkOllama();
+}
+
 async function getSystemStatus() {
-  const ai = await checkOllama();
+  const ai = await checkAiProvider();
 
   return {
     status: 'ok',
     service: 'RealityCheck AI API',
     timestamp: new Date().toISOString(),
     backend: {
-      nodeEnv: env.nodeEnv
+      nodeEnv: env.nodeEnv,
+      dbConnected: mongoose.connection.readyState === 1,
+      authEnabled: true
     },
     ai,
     threatIntel: {

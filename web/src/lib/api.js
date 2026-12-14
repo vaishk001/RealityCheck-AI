@@ -1,10 +1,68 @@
 import axios from 'axios';
 
+const TOKEN_STORAGE_KEY = 'rc_auth_token';
+
+export function getStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '',
-  timeout: 20000
+  timeout: 25000
 });
 
+api.interceptors.request.use((config) => {
+  const token = getStoredToken();
+  if (token) {
+    config.headers = config.headers || {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Auth endpoints
+export async function registerAccount(payload) {
+  const res = await api.post('/api/auth/register', payload);
+  return res.data;
+}
+
+export async function loginAccount(payload) {
+  const res = await api.post('/api/auth/login', payload);
+  return res.data;
+}
+
+export async function loginDemoAccount() {
+  const res = await api.post('/api/auth/demo');
+  return res.data;
+}
+
+export async function getCurrentUserProfile() {
+  const res = await api.get('/api/auth/me');
+  return res.data;
+}
+
+export async function updateUserProfile(payload) {
+  const res = await api.patch('/api/auth/me', payload);
+  return res.data;
+}
+
+// Scan endpoints
 export async function scanText(text) {
   const res = await api.post('/api/scan-text', { text });
   return res.data;
@@ -12,6 +70,11 @@ export async function scanText(text) {
 
 export async function scanUrl(url) {
   const res = await api.post('/api/scan-url', { url });
+  return res.data;
+}
+
+export async function scanEmail(payload) {
+  const res = await api.post('/api/scan-email', payload);
   return res.data;
 }
 
@@ -28,11 +91,34 @@ export async function scanFile(file) {
   return res.data;
 }
 
-export async function getHistory(limit = 5) {
-  const res = await api.get('/api/history', { params: { limit } });
+// History & stats endpoints
+export async function getHistory(params = {}) {
+  const query = typeof params === 'number' ? { limit: params } : params;
+  const res = await api.get('/api/history', { params: query });
   return res.data;
 }
 
+export async function getHistoryStats() {
+  const res = await api.get('/api/history/stats');
+  return res.data;
+}
+
+export async function getHistoryItem(id) {
+  const res = await api.get(`/api/history/${id}`);
+  return res.data;
+}
+
+export async function toggleHistoryBookmark(id) {
+  const res = await api.patch(`/api/history/${id}/bookmark`);
+  return res.data;
+}
+
+export async function deleteHistoryItem(id) {
+  const res = await api.delete(`/api/history/${id}`);
+  return res.data;
+}
+
+// System status & community threats
 export async function getSystemStatus() {
   const res = await api.get('/api/status');
   return res.data;

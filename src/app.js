@@ -1,6 +1,9 @@
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const authRoutes = require('./routes/auth.routes');
 const scanRoutes = require('./routes/scan.routes');
 const historyRoutes = require('./routes/history.routes');
 const statusRoutes = require('./routes/status.routes');
@@ -9,8 +12,17 @@ const { notFoundHandler, errorHandler } = require('./middlewares/error.middlewar
 
 const app = express();
 
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many authentication attempts. Please try again shortly.' }
+});
 
 // Serve built frontend assets if they exist
 const distPath = path.join(__dirname, '../web/dist');
@@ -20,6 +32,8 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', service: 'RealityCheck AI API' });
 });
 
+app.use('/api/auth', authLimiter);
+app.use('/api', authRoutes);
 app.use('/api', scanRoutes);
 app.use('/api', historyRoutes);
 app.use('/api', statusRoutes);

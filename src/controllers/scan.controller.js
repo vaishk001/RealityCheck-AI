@@ -9,7 +9,7 @@ async function scanUrl(req, res, next) {
       throw new AppError('Invalid payload: url must be a non-empty string', 400);
     }
 
-    const result = await scanService.scanUrl(url);
+    const result = await scanService.scanUrl(url, { userId: req.user?.id || null });
     res.status(200).json(result);
   } catch (error) {
     next(error);
@@ -24,7 +24,26 @@ async function scanText(req, res, next) {
       throw new AppError('Invalid payload: text must be a non-empty string', 400);
     }
 
-    const result = await scanService.scanText(text);
+    const result = await scanService.scanText(text, { userId: req.user?.id || null });
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function scanEmail(req, res, next) {
+  try {
+    const { sender = '', subject = '', body = '', text = '' } = req.body || {};
+    const effectiveBody = String(body || text || '').trim();
+
+    if (!effectiveBody && !String(subject || '').trim()) {
+      throw new AppError('Invalid payload: email subject or body is required', 400);
+    }
+
+    const result = await scanService.scanEmail(
+      { sender, subject, body: effectiveBody },
+      { userId: req.user?.id || null }
+    );
     res.status(200).json(result);
   } catch (error) {
     next(error);
@@ -37,7 +56,7 @@ async function scanFile(req, res, next) {
       throw new AppError('Invalid payload: file is required', 400);
     }
 
-    const result = await scanService.scanFile(req.file);
+    const result = await scanService.scanFile(req.file, { userId: req.user?.id || null });
     res.status(200).json(result);
   } catch (error) {
     next(error);
@@ -47,5 +66,6 @@ async function scanFile(req, res, next) {
 module.exports = {
   scanUrl,
   scanText,
+  scanEmail,
   scanFile
 };

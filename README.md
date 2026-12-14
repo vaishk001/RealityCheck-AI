@@ -162,15 +162,30 @@ Frontend runs on **http://localhost:5173** by default (proxied to backend).
 
 ## API Reference
 
+### Authentication Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/api/auth/register` | Create a new user account (`name`, `email`, `password`) |
+| `POST` | `/api/auth/login` | Sign in and receive a Bearer JWT |
+| `POST` | `/api/auth/demo` | One-click Demo Analyst sign-in |
+| `GET`  | `/api/auth/me` | Get authenticated user profile & scan stats |
+| `PATCH`| `/api/auth/me` | Update display name or password |
+
 ### Scan Endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/scan-url` | Scan a URL for phishing/malware |
 | `POST` | `/api/scan-text` | Scan free-form text for scam signals |
+| `POST` | `/api/scan-email` | Forensic email scan (sender spoofing, headers, URLs, body) |
 | `POST` | `/api/scan-file` | Upload and scan a file (PDF, DOCX, image) |
-| `GET`  | `/api/history` | Retrieve recent scan logs (`?limit=20`) |
-| `GET`  | `/api/status`  | Health check — DB and Ollama status |
+| `GET`  | `/api/history` | Retrieve scan logs (`?limit=20&status=&bookmarked=`) |
+| `GET`  | `/api/history/stats` | Aggregated scan statistics |
+| `GET`  | `/api/history/:id` | Retrieve a single saved scan report |
+| `PATCH`| `/api/history/:id/bookmark` | Toggle bookmark on a saved scan (auth required) |
+| `DELETE`| `/api/history/:id` | Delete a saved scan (auth required) |
+| `GET`  | `/api/status`  | Health check — DB, AI provider (Gemini/Ollama), Threat Intel |
 
 #### POST /api/scan-url
 ```json
@@ -218,9 +233,13 @@ Frontend runs on **http://localhost:5173** by default (proxied to backend).
 
 | Route | Component | Description |
 |-------|-----------|-------------|
-| `/` | `LandingPage` | Marketing landing page with feature highlights |
-| `/app` | `Dashboard` | Interactive scanner dashboard |
-| `/report` | `ReportPage` | Full-page detailed risk analysis report |
+| `/` | `LandingPage` | Marketing landing page with auth-aware navbar and live demo |
+| `/login` | `AuthPage` | Sign in form + One-Click Demo Analyst login |
+| `/signup` | `AuthPage` | New analyst account registration |
+| `/app` | `Dashboard` | Interactive scanner dashboard, security stats, history & community feed |
+| `/profile` | `ProfilePage` | Protected user account settings & bookmarked threat reports |
+| `/report` | `ReportPage` | Full-page detailed risk analysis report with JSON export |
+| `/report/:id` | `ReportPage` | Load any persisted scan report directly by ID |
 | `*` | Redirect → `/` | Catch-all redirect |
 
 ---
