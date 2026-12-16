@@ -2,6 +2,8 @@
 
 A full-stack cybersecurity platform for **scam, phishing, and threat detection** powered by local LLMs, external threat intelligence APIs, and a rule-based risk engine. Features a premium React + TailwindCSS frontend with rich visualisations and a Node.js/Express backend with MongoDB persistence.
 
+**Live demo:** [Open RealityCheck AI](https://realitycheck-ai-vj8n.onrender.com/app)
+
 ---
 
 ## Tech Stack
